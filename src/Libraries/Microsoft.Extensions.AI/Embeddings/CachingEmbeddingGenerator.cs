@@ -93,6 +93,10 @@ public abstract class CachingEmbeddingGenerator<TInput, TEmbedding> : Delegating
         {
             // Now make a single call to the wrapped generator to generate embeddings for all of the uncached inputs.
             var uncachedResults = await base.GenerateAsync(uncached.Select(e => e.Input), options, cancellationToken);
+            if (uncachedResults.Count != uncached.Count)
+            {
+                Throw.InvalidOperationException($"Expected {uncached.Count} embeddings to be generated, but received {uncachedResults.Count}.");
+            }
 
             // Store the resulting embeddings into the cache individually.
             for (int i = 0; i < uncachedResults.Count; i++)
@@ -105,6 +109,10 @@ public abstract class CachingEmbeddingGenerator<TInput, TEmbedding> : Delegating
             {
                 results[uncached[i].Index] = uncachedResults[i];
             }
+
+            // The usage and additional properties are those of the request that was made for the uncached inputs.
+            results.Usage = uncachedResults.Usage;
+            results.AdditionalProperties = uncachedResults.AdditionalProperties;
         }
 
         Debug.Assert(results.All(e => e is not null), "Expected all values to be non-null");

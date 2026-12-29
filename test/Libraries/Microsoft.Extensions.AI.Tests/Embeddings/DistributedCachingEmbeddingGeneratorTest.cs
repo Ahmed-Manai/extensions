@@ -133,6 +133,66 @@ public class DistributedCachingEmbeddingGeneratorTest
     }
 
     [Fact]
+    public async Task ReturnsUsageAndAdditionalPropertiesOfBatchedRequestAsync()
+    {
+        // Arrange
+        using var testGenerator = new TestEmbeddingGenerator
+        {
+            GenerateAsyncCallback = (values, options, cancellationToken) =>
+            {
+                int count = values.Count();
+                return Task.FromResult(new GeneratedEmbeddings<Embedding<float>>(values.Select(v => new Embedding<float>(new[] { 1.0f, 2.0f, 3.0f })))
+                {
+                    Usage = new() { InputTokenCount = count * 3, TotalTokenCount = count * 3 },
+                    AdditionalProperties = new() { ["requestId"] = $"request{count}" },
+                });
+            },
+        };
+        using var outer = new DistributedCachingEmbeddingGenerator<string, Embedding<float>>(testGenerator, _storage)
+        {
+            JsonSerializerOptions = TestJsonSerializerContext.Default.Options,
+        };
+
+        // Act/Assert: none of the inputs is cached
+        var results = await outer.GenerateAsync(["a", "b"]);
+        Assert.Equal(6, results.Usage?.InputTokenCount);
+        Assert.Equal(6, results.Usage?.TotalTokenCount);
+        Assert.Equal("request2", results.AdditionalProperties?["requestId"]);
+
+        // Act/Assert: only "c" is generated, so the usage is that of the request for "c"
+        results = await outer.GenerateAsync(["a", "c"]);
+        Assert.Equal(3, results.Usage?.InputTokenCount);
+        Assert.Equal("request1", results.AdditionalProperties?["requestId"]);
+
+        // Act/Assert: everything is cached, so nothing was used
+        results = await outer.GenerateAsync(["a", "b", "c"]);
+        Assert.Null(results.Usage);
+        Assert.Null(results.AdditionalProperties);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task ThrowsWhenInnerGeneratorReturnsWrongNumberOfEmbeddingsAsync(int returnedCount)
+    {
+        // Arrange
+        using var testGenerator = new TestEmbeddingGenerator
+        {
+            GenerateAsyncCallback = (values, options, cancellationToken) =>
+                Task.FromResult(new GeneratedEmbeddings<Embedding<float>>(
+                    Enumerable.Range(0, returnedCount).Select(_ => new Embedding<float>(new[] { 1.0f, 2.0f, 3.0f })))),
+        };
+        using var outer = new DistributedCachingEmbeddingGenerator<string, Embedding<float>>(testGenerator, _storage)
+        {
+            JsonSerializerOptions = TestJsonSerializerContext.Default.Options,
+        };
+
+        // Act/Assert
+        await Assert.ThrowsAsync<InvalidOperationException>(() => outer.GenerateAsync(["a", "b"]));
+        Assert.Empty(_storage.Keys);
+    }
+
+    [Fact]
     public async Task AllowsConcurrentCallsAsync()
     {
         // Arrange
